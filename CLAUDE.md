@@ -2700,3 +2700,18 @@ Pruebas: `pruebas/probar_cambios_2026_11_25.php` (29) y `probar_cambios_ica_web.
 demás siguen pasando; las de `/tmp/pruebas` del contenedor `probar_informe_rango` y `probar_banco_informes` se
 actualizaron (el autofiltro del Excel llega ahora a la columna P). Fallas que ya existían y no son de esto:
 `probar_053` (2), `probar_bancos_recibo` (40) y `probar_numero_al_presentar` (44 y 45, por una fecha fija).
+
+### 2026-11-27: casillas 36 y 37 bloqueadas para todos, y recibos de pago anotados (migración 062)
+
+- **Casillas 36 y 37 del ICA** (descuento por pronto pago e interés de mora): bloqueadas también para la Alcaldía
+  (antes ella sí las escribía). Pantalla (`core/declaraciones.ui.js`) y servidor (función 7 de
+  `class.declaracionesICA.php`): solo se acepta el 0. Un borrador viejo con valor deja abrir la casilla para ponerla
+  en 0. En producción en los cuatro (`ffcda0d`).
+- **Recibos de pago generados** (`ind_recibos_pago`, migración 062, `business/class.reciboGenerado.php`): los
+  intereses que se escriben al generar el recibo viajaban en la dirección y solo salían en el PDF. Ahora
+  `extensiones/reciboPago.php` anota cada recibo justo antes de entregar el PDF: módulo, declaración, número, valor
+  de la declaración, intereses, total (el del código de barras), pague antes de, quién y cuándo (hora de Colombia).
+  Se guardan todos; el vigente de una declaración es el último (`ReciboGenerado::ultimo`). El mismo recibo pedido
+  otra vez el mismo día por el mismo usuario no se repite (el visor de PDF vuelve a pedirlo). Sin la 062 no anota y
+  el recibo sale igual; un fallo al anotar va al registro de PHP. Nada lo lee todavía (informes, pago manual).
+  Prueba: `pruebas/probar_recibos_generados.php` (21).

@@ -41,6 +41,7 @@ include_once SERVER . '/business/class.vencimientoICA.php';
 include_once SERVER . '/business/class.parametros.php';
 include_once SERVER . '/business/class.bancosRecibo.php';
 include_once SERVER . '/business/class.permisosRol.php';
+include_once SERVER . '/business/class.reciboGenerado.php';
 
 // "Hoy" es el de Colombia (emisión y "pague antes de"): con el servidor en UTC,
 // desde las 7 p. m. el recibo salía con la fecha de mañana.
@@ -648,5 +649,10 @@ $desprendible = function ($yCorte, $titulo, $queda, $sello) use (
 
 $fin = $desprendible($pdf->GetY() + 1.5, 'BANCO', 'el banco', 'SELLO BANCO');
 $desprendible($fin + 2.5, 'ALCALDÍA', 'la Alcaldía', 'SELLO ALCALDÍA');
+
+// El recibo queda anotado con sus intereses, su total y quién lo generó
+// (migración 062). Si no se puede anotar, el recibo sale igual.
+\erpsoftsas\ReciboGenerado::anotar($con, $modulo, (int) $row[$p . 'Id'], $numero,
+    $subtotal, $intereses, $total, $venceIso, (int) ($_SESSION['id_usuario'] ?? 0));
 
 $pdf->Output('Recibo_de_pago_' . $modulo . '_' . $numero . '.pdf', 'I');
