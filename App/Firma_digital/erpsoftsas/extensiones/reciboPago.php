@@ -451,7 +451,18 @@ function recibo_tablaDatos(array $renglones, $gris, $relleno = 2.5)
 $ANCHOS_DECLARACION = ['17%', '33%', '25%', '25%'];
 $cabDeclaracion     = ['N° Declaración', 'Período de pago', 'Pague antes de', 'Valor a pagar'];
 
-$pdf = pdfret_nuevoPdf();
+/*
+ * Hoja OFICIO (215.9 x 330.2), no carta (Alcaldía de Paipa, 2026-12-04: "la
+ * colilla final es muy corta", el banco no alcanzaba a leer el código). Lo
+ * ganado va a los dos desprendibles: código de barras más alto y anclados al
+ * pie de la hoja.
+ */
+const RECIBO_ALTO_PAGINA = 330.2;
+const RECIBO_ALTO_BARRAS = 30;      // antes 13.5 mm
+const RECIBO_ALTO_ZONA_BARRAS = 37; // código + línea legible; también el alto del recuadro del sello
+// Los dos desprendibles con el espacio entre ellos (medido con ?medir=1).
+const RECIBO_ALTO_DESPRENDIBLES = 128;
+$pdf = pdfret_nuevoPdf(RECIBO_ALTO_PAGINA);
 $pdf->SetTitle('Recibo de pago ' . $numero);
 
 /* ---------- COPIA DEL CONTRIBUYENTE ---------- */
@@ -535,8 +546,8 @@ $pdf->writeHTML(
  */
 $bancosRecibo = \erpsoftsas\BancosRecibo::texto();
 if ($bancosRecibo !== null) {
-    // Dos desprendibles de 46 mm (banco y Alcaldía, 2026-11-20) más el liquidador: 100 mm.
-    $limite   = $pdf->getPageHeight() - 5 - 100;
+    // Los dos desprendibles (RECIBO_ALTO_DESPRENDIBLES) más el liquidador y 5 mm de la impresora.
+    $limite   = $pdf->getPageHeight() - 5 - RECIBO_ALTO_DESPRENDIBLES - 8;
     $tamanos  = [7.5, 6.5, 5.5, 4.5];
     foreach ($tamanos as $i => $tam) {
         $pdf->startTransaction();
@@ -568,8 +579,8 @@ if ($liquidador !== '') {
  * "como lo tenemos en predial"). Va en los tres recibos: ICA, retención y
  * autorretención. El código de barras es el mismo en los dos.
  *
- * Cada desprendible mide unos 46 mm; si se cambia, cambiar
- * también el sitio que se le reserva arriba (ver $limite de los bancos).
+ * Los dos miden RECIBO_ALTO_DESPRENDIBLES; si se cambia algo aquí, volver a
+ * medir (lo usan el anclaje al pie y el $limite de los bancos).
  */
 $margenes = $pdf->getMargins();
 $xIzq     = $margenes['left'];
@@ -609,9 +620,9 @@ $desprendible = function ($yCorte, $titulo, $queda, $sello) use (
     );
 
     $y           = $pdf->GetY() - DESFASE_GETY_RET + 1;
-    $anchoSello  = 52;
-    $anchoBarras = $ancho - $anchoSello - 8;
-    $altoSello   = 20;
+    $anchoSello  = 46;
+    $anchoBarras = $ancho - $anchoSello - 6;
+    $altoSello   = RECIBO_ALTO_ZONA_BARRAS;
 
     $pdf->SetFont('helvetica', 'B', 6.5);
     $pdf->SetXY($xIzq, $y);
@@ -629,13 +640,13 @@ $desprendible = function ($yCorte, $titulo, $queda, $sello) use (
         // escáner falla; en GS1-128 los FNC1 no se imprimen, por eso va aparte.
         $pdf->write1DBarcode(
             $contenidoBarras, 'C128',
-            $xIzq, $y + 3.6, $anchoBarras, 13.5, '',
+            $xIzq, $y + 3.6, $anchoBarras, RECIBO_ALTO_BARRAS, '',
             ['position' => '', 'border' => false, 'padding' => 0,
              'fgcolor' => [0, 0, 0], 'bgcolor' => false, 'text' => false, 'stretch' => true],
             'N'
         );
         $pdf->SetFont('helvetica', '', 6);
-        $pdf->SetXY($xIzq, $y + 17.4);
+        $pdf->SetXY($xIzq, $y + 3.6 + RECIBO_ALTO_BARRAS + 0.4);
         $pdf->Cell($anchoBarras, 2.6, $lineaLegible, 0, 0, 'C');
     } else {
         $pdf->SetFont('helvetica', 'I', 6.5);
@@ -647,7 +658,10 @@ $desprendible = function ($yCorte, $titulo, $queda, $sello) use (
     return $y + $altoSello;   // donde termina este desprendible
 };
 
-$fin = $desprendible($pdf->GetY() + 1.5, 'BANCO', 'el banco', 'SELLO BANCO');
+// Anclados al pie de la hoja (se cortan siempre a la misma altura); si lo de
+// arriba bajara más, van justo debajo, como antes.
+$inicio = max($pdf->GetY() + 1.5, $pdf->getPageHeight() - 10 - RECIBO_ALTO_DESPRENDIBLES);
+$fin = $desprendible($inicio, 'BANCO', 'el banco', 'SELLO BANCO');
 $desprendible($fin + 2.5, 'ALCALDÍA', 'la Alcaldía', 'SELLO ALCALDÍA');
 
 // El recibo queda anotado con sus intereses, su total y quién lo generó

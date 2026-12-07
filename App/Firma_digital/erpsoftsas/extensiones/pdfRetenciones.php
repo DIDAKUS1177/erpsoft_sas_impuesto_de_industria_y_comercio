@@ -249,9 +249,10 @@ function pdfret_textoVertical($pdf, $texto, $x, $yTop, $yBottom, $anchoColumna =
 /**
  * El PDF ya configurado. Todo lo de aqui es deliberado; ver la cabecera.
  */
-function pdfret_nuevoPdf()
+function pdfret_nuevoPdf($alto = RET_ALTO_PAGINA)
 {
-    $pdf = new RetencionPdf('P', 'mm', array(RET_ANCHO_PAGINA, RET_ALTO_PAGINA), true, 'UTF-8', false);
+    // $alto: el recibo de pago va en oficio (330.2) para que los desprendibles sean más altos.
+    $pdf = new RetencionPdf('P', 'mm', array(RET_ANCHO_PAGINA, $alto), true, 'UTF-8', false);
     $pdf->SetMargins(10, 8, 10);
     $pdf->SetAutoPageBreak(false, 0);
     $pdf->SetPrintHeader(false);
