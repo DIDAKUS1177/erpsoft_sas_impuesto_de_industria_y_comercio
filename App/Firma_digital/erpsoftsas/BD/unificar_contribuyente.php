@@ -50,6 +50,8 @@
  *   --origen-id=<ind_Id>   solo si hay varios contribuyentes con el documento de origen.
  *   --destino-id=<ind_Id>  solo si hay varios con el documento de destino.
  *   --unificar             SIN esto solo se revisa y NO se escribe nada.
+ *   --corto                solo un resumen de pocas lineas (Plesk recorta las
+ *                          salidas largas de "Ejecutar ahora").
  *
  *   php BD/unificar_contribuyente.php --origen=12345670 --destino=12345678
  *   php BD/unificar_contribuyente.php --origen=12345670 --destino=12345678 --unificar
@@ -69,7 +71,18 @@ if (PHP_SAPI !== 'cli') {
     exit('Este script solo se ejecuta por linea de comandos.');
 }
 
-function uc_salir($mensaje, $codigo = 1) { echo rtrim($mensaje) . "\n"; exit($codigo); }
+$UC_CORTO = false;
+$UC_RESUMEN = [];
+function uc_r($linea) { $GLOBALS['UC_RESUMEN'][] = $linea; }
+function uc_salir($mensaje, $codigo = 1)
+{
+    if ($GLOBALS['UC_CORTO']) {
+        while (ob_get_level() > 0) { ob_end_clean(); }
+        echo implode("\n", $GLOBALS['UC_RESUMEN']) . "\n";
+    }
+    echo rtrim($mensaje) . "\n";
+    exit($codigo);
+}
 function uc_fila($con, $sql, array $p = []) { return $con->obnerFila($con->consultar($sql, $p)); }
 function uc_filas($con, $sql, array $p = [])
 {
@@ -92,12 +105,14 @@ register_shutdown_function(function () {
 $docO = null; $docD = null; $idO = null; $idD = null; $unificar = false;
 foreach (array_slice($argv, 1) as $a) {
     if ($a === '--unificar') { $unificar = true; }
+    elseif ($a === '--corto') { $UC_CORTO = true; }
     elseif (preg_match('/^--origen=(\d{4,15})$/', $a, $m)) { $docO = $m[1]; }
     elseif (preg_match('/^--destino=(\d{4,15})$/', $a, $m)) { $docD = $m[1]; }
     elseif (preg_match('/^--origen-id=(\d{1,9})$/', $a, $m)) { $idO = (int) $m[1]; }
     elseif (preg_match('/^--destino-id=(\d{1,9})$/', $a, $m)) { $idD = (int) $m[1]; }
     else { uc_salir("Argumento no reconocido: $a\nUso: --origen=<numero> --destino=<numero> [--origen-id=] [--destino-id=] [--unificar]"); }
 }
+if ($UC_CORTO) { ob_start(); }
 if ($docO === null || $docD === null) {
     uc_salir("Faltan --origen=<documento equivocado> y --destino=<documento bueno> (solo numeros, sin DV).\nSin --unificar solo se revisa.");
 }
@@ -157,6 +172,8 @@ if ($O === $D) { uc_salir('Origen y destino son el mismo contribuyente. No se hi
 
 echo "ORIGEN  (se borra): ind_Id $O · {$fO['nombre']} · documento {$fO['doc']} · inscrito {$fO['creado']}\n";
 echo "DESTINO (queda):    ind_Id $D · {$fD['nombre']} · documento {$fD['doc']} · inscrito {$fD['creado']}\n";
+uc_r(($unificar ? 'UNIFICAR' : 'REVISION') . " {$donde['base']}");
+uc_r("origen $O ({$fO['doc']}, {$fO['creado']}) -> destino $D ({$fD['doc']}, {$fD['creado']})");
 
 $impide = [];
 
@@ -165,6 +182,7 @@ foreach ([[$docO, 'origen'], [$docD, 'destino']] as [$doc, $rot]) {
     $cuentas = uc_filas($con, 'SELECT usu_Id, usu_Usuario, usu_Rol FROM conf_usuarios WHERE usu_NumeroDocumento = ? ORDER BY usu_Id', [$doc]);
     if (!$cuentas) { echo "Cuentas con el documento de $rot: ninguna\n"; }
     foreach ($cuentas as $u) { echo "Cuenta con el documento de $rot: usu_Id {$u['usu_Id']} · {$u['usu_Usuario']} · rol {$u['usu_Rol']}\n"; }
+    uc_r("cuentas $rot: " . ($cuentas ? implode(',', array_column($cuentas, 'usu_Id')) : 'ninguna'));
     if ($rot === 'origen' && $cuentas) {
         $impide[] = 'hay ' . count($cuentas) . ' cuenta(s) con el documento de origen: quedarian sin contribuyente (revisarlas antes)';
     }
@@ -187,13 +205,16 @@ foreach ($modulos as [$clave, $t, $p]) {
     $rd = uc_fila($con, $q, [$D]);
     printf("  %-13s origen %d (%d presentadas, %d pagadas) | destino %d (%d presentadas, %d pagadas)\n",
         $clave, $ro['n'], $ro['pres'], $ro['pag'], $rd['n'], $rd['pres'], $rd['pag']);
+    $corto = [];
     $anio = uc_col($con, $t, "{$p}_Anio") ? "{$p}_Anio" : (uc_col($con, $t, "{$p}_AnioDeclaracion") ? "{$p}_AnioDeclaracion" : 'NULL');
     $per  = uc_col($con, $t, "{$p}_Periodo") ? "{$p}_Periodo" : 'NULL';
     foreach (uc_filas($con, "SELECT {$p}_Id AS id, {$p}_NumeroDeclaracion AS num, $anio AS anio, $per AS per, ISNULL({$p}_Estado, 0) AS est
                                FROM $t WHERE {$p}_IdContribuyente = ? ORDER BY {$p}_Id", [$O]) as $d) {
         $num = ((int) $d['num'] < 0 || $d['num'] === null) ? 'sin numero (borrador)' : 'N° ' . $d['num'];
         echo "      id {$d['id']} · $num · año {$d['anio']}" . ($d['per'] !== null ? " periodo {$d['per']}" : '') . ' · ' . ((int) $d['est'] === 2 ? 'presentada' : 'borrador') . "\n";
+        $corto[] = ((int) $d['num'] > 0 ? $d['num'] : 'borr') . '/' . $d['anio'] . ($d['per'] !== null ? '-' . $d['per'] : '') . '/' . ((int) $d['est'] === 2 ? 'pres' : 'borr');
     }
+    uc_r("$clave: origen " . ($corto ? implode(' ', $corto) : '0') . " | destino {$rd['n']} ({$rd['pres']} pres, {$rd['pag']} pag)");
     $mover[] = [$t, "{$p}_IdContribuyente", "{$p}_IdContribuyente = $O"];
 }
 
@@ -202,6 +223,7 @@ $estO = "(SELECT est_Id FROM ind_establecimientos WHERE est_IdContribuyente = $O
 $nEstO = (int) uc_fila($con, 'SELECT COUNT(*) AS n FROM ind_establecimientos WHERE est_IdContribuyente = ?', [$O])['n'];
 $nEstD = (int) uc_fila($con, 'SELECT COUNT(*) AS n FROM ind_establecimientos WHERE est_IdContribuyente = ?', [$D])['n'];
 echo "\nEstablecimientos: origen $nEstO (pasan al destino) | destino $nEstD\n";
+uc_r("establecimientos: origen $nEstO | destino $nEstD");
 $hayAnxContrib = uc_hay($con, 'ind_establecimiento_anexos') && uc_col($con, 'ind_establecimiento_anexos', 'anx_IdContribuyente');
 if ($hayAnxContrib) {
     // Primero los anexos (la condicion usa los establecimientos todavia en el origen).
@@ -247,9 +269,13 @@ foreach ($borrar as $i => [$t, $w]) {
 echo "  TOTAL: $totB filas\n";
 $ritD = (int) uc_fila($con, 'SELECT COUNT(*) AS n FROM ind_actividad_contribuyente WHERE atc_IdContribuyente = ?', [$D])['n'];
 echo "  (el destino tiene $ritD actividad(es) en su RIT)\n";
+$detB = [];
+foreach ($borrar as $b) { if ($b[2] > 0) { $detB[] = $b[0] . '=' . $b[2]; } }
+uc_r("mover $totM filas, borrar $totB (" . implode(' ', $detB) . "); RIT del destino: $ritD actividades");
 
 if ($impide) {
     echo "\nNO SE PUEDE UNIFICAR:\n  - " . implode("\n  - ", $impide) . "\n";
+    uc_r('NO SE PUEDE: ' . implode('; ', $impide));
     uc_salir('No se hizo nada.', $codNo);
 }
 if (!$unificar) {
@@ -287,6 +313,7 @@ try {
         $r = uc_fila($con, "SET NOCOUNT ON; UPDATE $t SET $c = $D WHERE $w; SELECT @@ROWCOUNT AS n;");
         if ((int) $r['n'] !== $n) { throw new \RuntimeException("$t: se esperaban $n filas y se movieron {$r['n']} (alguien la modifico mientras tanto)"); }
         printf("  movido  %-32s %d\n", $t, $n);
+        uc_r("movido $t $n");
     }
     foreach ($borrar as [$t, $w, $n]) {
         if ($n === 0) { continue; }
@@ -294,6 +321,7 @@ try {
         $r = uc_fila($con, "SET NOCOUNT ON; DELETE FROM $t WHERE $w; SELECT @@ROWCOUNT AS n;");
         if ((int) $r['n'] !== $n) { throw new \RuntimeException("$t: se esperaban $n filas y se borraron {$r['n']} (alguien la modifico mientras tanto)"); }
         printf("  borrado %-32s %d\n", $t, $n);
+        uc_r("borrado $t $n");
     }
     // Comprobacion: el origen ya no existe y nada quedo apuntandole.
     $queda = (int) uc_fila($con, 'SELECT COUNT(*) AS n FROM ind_contribuyentes WHERE ind_Id = ?', [$O])['n'];
@@ -307,6 +335,5 @@ try {
     uc_salir("\nERROR: " . $e->getMessage() . "\nNo se hizo nada (la transaccion se deshizo).");
 }
 
-echo "\nUNIFICADO: $totM filas pasaron al contribuyente $D y $totB se borraron. Respaldo en ind_eliminados_respaldo, lote $lote.\n";
-echo "Los PDF de los anexos, si habia, siguen en el disco del servidor.\n";
-exit(0);
+uc_salir("\nUNIFICADO: $totM filas pasaron al contribuyente $D y $totB se borraron. Respaldo en ind_eliminados_respaldo, lote $lote.\n"
+       . "Los PDF de los anexos, si habia, siguen en el disco del servidor.", 0);
