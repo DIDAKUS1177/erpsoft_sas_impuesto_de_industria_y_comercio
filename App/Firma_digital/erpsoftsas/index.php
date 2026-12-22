@@ -491,7 +491,10 @@ try {
 
 						<div class="form-group col-md-4">
 							<label id="labelDocumento">* Documento</label>
-							<input type="number" class="form-control" id="usu_Documento" required>
+							<!-- Texto y no type="number": la rueda del mouse le restaba 1 a la
+							     cédula sin que nadie lo notara (core/camposNumero.js). -->
+							<input type="text" class="form-control" id="usu_Documento" required
+							       inputmode="numeric" maxlength="15" autocomplete="off" data-solo-digitos="documento">
 						</div>
 
 						<div class="form-group col-md-2">
@@ -639,6 +642,7 @@ try {
 	<script src="src/scripts/jquery.min.js"></script>
 	<script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 	<script src="src/plugins/sweetalert2/sweetalert2.all.js"></script>
+	<script src="core/camposNumero.js?v=<?php echo time(); ?>"></script>
 	<script src="login.js?v=<?php echo time(); ?>"></script>
 	
 	<script src="https://stackpath.bootstrapcdn.com/bootstrap/4.5.2/js/bootstrap.min.js"></script>

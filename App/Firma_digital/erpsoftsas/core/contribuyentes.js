@@ -126,8 +126,14 @@ class Contribuyentes {
                       '<i class="fa fa-pencil"></i><span class="acc-lbl">Editar</span>' +
                       '</button>'
                     : '') +
-                    // Sin ninguna de las dos, la columna no queda vacia.
-                    ((typeof erpPuede === 'function' && !erpPuede('alcaldia.contribuyentes.gestionar alcaldia.contribuyentes.editar'))
+                    // Para una inscripción con el documento equivocado (2026-12-22).
+                    ((typeof erpPuede === 'function' && erpPuede('alcaldia.contribuyentes.eliminar'))
+                    ? '<button type="button" class="acc-card acc-danger" title="Eliminar un contribuyente creado por error" onclick="contribuyentes.eliminar(' + dep.ind_Id + ')">' +
+                      '<i class="fa fa-trash"></i><span class="acc-lbl">Eliminar</span>' +
+                      '</button>'
+                    : '') +
+                    // Sin ninguna, la columna no queda vacia.
+                    ((typeof erpPuede === 'function' && !erpPuede('alcaldia.contribuyentes.gestionar alcaldia.contribuyentes.editar alcaldia.contribuyentes.eliminar'))
                     ? '<span class="text-muted small">Solo consulta</span>'
                     : '') +
                     '</div></td>' +
@@ -538,6 +544,102 @@ class Contribuyentes {
     }
 
     /**
+     * eliminar: revisa en el servidor si se puede (función 9, no borra nada) y
+     * abre la ventana con lo que se va a borrar o con lo que lo impide.
+     */
+    eliminar(id) {
+        $.ajax({
+            url: '../business/controller/class.contribuyentes.php',
+            data: { funcion: 9, ind_Id: id },
+            dataType: 'json',
+            type: 'POST',
+            success: function(arr) {
+                if (arr.ok != 1) {
+                    swal({ type: 'error', title: 'No se pudo revisar', text: arr.mensaje || 'Intente de nuevo.' });
+                    return;
+                }
+                contribuyentes.pintarEliminar(id, arr.datos);
+                $('#modal-EliminarContribuyente').modal({ backdrop: 'static' }).modal('show');
+            },
+            error: function() {
+                swal({ type: 'error', title: 'No se pudo revisar', text: 'Revise la conexión e intente de nuevo.' });
+            }
+        });
+    }
+
+    /** Todo con .text(): los nombres los escribió quien se inscribió. */
+    pintarEliminar(id, d) {
+        var lista = function(textos) {
+            var $ul = $('<ul class="mb-0 pl-4" style="list-style:disc;">');
+            textos.forEach(function(t) { $ul.append($('<li>').text(t)); });
+            return $ul;
+        };
+        var frenado = d.impide.length > 0;
+
+        $('#elcDocumento').text(String(d.documento).replace(/\B(?=(\d{3})+(?!\d))/g, '.'));
+        $('#elcNombre').text(d.nombre || 'Sin nombre');
+        $('#elcCreado').text(d.creado ? 'Inscrito el ' + d.creado.split('-').reverse().join('/') : '');
+
+        $('#elcImpide').prop('hidden', !frenado).empty();
+        $('#elcBorra, #elcCuenta').prop('hidden', frenado).empty();
+        $('#elcEliminar').prop('hidden', frenado).prop('disabled', false).text('Eliminar').off('click');
+        $('#elcCerrar').text(frenado ? 'Cerrar' : 'Cancelar');
+
+        if (frenado) {
+            $('#elcImpide').append('<b>No se puede eliminar.</b>').append(lista(d.impide))
+                .append($('<div class="mt-2">').text('Si este registro está repetido, pida a soporte que lo una con el correcto: así no se pierde lo presentado.'));
+            return;
+        }
+
+        $('#elcBorra').append($('<div class="mb-1">').text('Se va a borrar:'))
+            .append(lista(['El contribuyente y su RIT'].concat(d.borra)))
+            .append($('<div class="mt-2 text-muted small">').text('Desde aquí no se puede deshacer. El sistema guarda una copia y quién lo eliminó.'));
+
+        if (!d.cuentas.length) {
+            $('#elcCuenta').text('Nadie entra al sistema con este documento.');
+        } else if (d.impideCuenta.length) {
+            $('#elcCuenta').text('La cuenta ' + d.cuentas.join(', ') + ' no se borra. ' + d.impideCuenta.join(' '));
+        } else {
+            $('#elcCuenta').append(
+                $('<label class="mb-0" style="cursor:pointer;">')
+                    .append('<input type="checkbox" id="elcConCuenta" class="mr-2">')
+                    .append(document.createTextNode('Borrar también la cuenta ' + d.cuentas.join(', '))),
+                $('<div class="text-muted small">').text('Márquelo si la persona se va a inscribir de nuevo. Si no lo marca, la cuenta queda sin contribuyente hasta que le corrijan el documento en Usuarios.')
+            );
+        }
+
+        $('#elcEliminar').on('click', function() { contribuyentes.confirmarEliminar(id, d); });
+    }
+
+    confirmarEliminar(id, d) {
+        var $boton = $('#elcEliminar').prop('disabled', true).text('Eliminando…');
+        $.ajax({
+            url: '../business/controller/class.contribuyentes.php',
+            data: { funcion: 10, ind_Id: id, documento: String(d.documento), suyas: String(d.suyas),
+                    cuenta: $('#elcConCuenta').is(':checked') ? '1' : '0' },
+            dataType: 'json',
+            type: 'POST',
+            success: function(arr) {
+                $('#modal-EliminarContribuyente').modal('hide');
+                if (arr.ok != 1) {
+                    swal({ type: 'error', title: 'No se eliminó', text: arr.mensaje || 'Intente de nuevo.' });
+                    return;
+                }
+                // Si era el que se estaba gestionando, la barra y el menú lo sueltan.
+                if (localStorage.getItem('id_Contribuyente') == id) {
+                    ContribActivo.fijar({ id: '', doc: '', nombre: '' });
+                }
+                contribuyentes.buscar(undefined, true);
+                swal({ type: 'success', title: 'Contribuyente eliminado', text: arr.mensaje });
+            },
+            error: function() {
+                $boton.prop('disabled', false).text('Eliminar');
+                swal({ type: 'error', title: 'No se pudo eliminar', text: 'No hubo respuesta del servidor. Busque el contribuyente de nuevo para ver si sigue en la lista.' });
+            }
+        });
+    }
+
+    /**
      * getResponables: Método para consultar los Responsables
      */
     getResponsables() {
@@ -768,7 +870,7 @@ $(document).on('change', '#ind_IdTipoDocumento', function () {
 });
 
 
-$(document).on('keyup', '#ind_NumeroIdentificacion', function () {
+$(document).on('input', '#ind_NumeroIdentificacion', function () {
 
     if ($("#ind_IdTipoDocumento").val() == "5") {
 

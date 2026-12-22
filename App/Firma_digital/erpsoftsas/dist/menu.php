@@ -578,6 +578,7 @@ try {
 <script>window.ERP_CONTACTO = <?php echo $__erpContactoJson; ?>;</script>
 <script src="../core/contacto.js?v=<?php echo time(); ?>"></script>
 <script src="../src/scripts/jquery.min.js"></script>
+<script src="../core/camposNumero.js?v=<?php echo time(); ?>"></script>
 <script src="../core/Permisos.js?v=<?php echo time(); ?>"></script>
 <script src="../core/menu.js?v=<?php echo time(); ?>"></script>
 <script src="../src/plugins/sweetalert2/sweetalert2.all.js"></script>

@@ -205,6 +205,48 @@ class Login {
         }
 
 
+        // El documento une la cuenta con el contribuyente y no se puede corregir
+        // después sin la Alcaldía: se muestra en grande antes de crear nada.
+        login.confirmarInscripcion().then(function (respuesta) {
+            if (respuesta && respuesta.value) {
+                login.enviarUsuario(telefonoDigitos);
+            } else {
+                $("#usu_Documento").focus();
+            }
+        });
+        return false;
+    }
+
+    /** "¿Estos datos son correctos?" con el nombre y el documento (el texto va escapado). */
+    confirmarInscripcion() {
+        var esNit = $("#usu_IdTipoDocumento").val() == "5";
+        var numero = String($("#usu_Documento").val()).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+        var nombre = [$("#usu_Nombres").val(), esNit ? '' : $("#usu_Apellidos").val()].join(' ').trim();
+        var $datos = $('<div>')
+            .append($('<div style="font-size:15px;color:#555;">').text(esNit ? 'NIT' : $("#usu_IdTipoDocumento option:selected").text()))
+            .append($('<div style="font-size:32px;font-weight:700;letter-spacing:.5px;margin:2px 0 12px;">')
+                .text(numero + (esNit ? '-' + $("#usu_DV").val() : '')))
+            .append($('<div style="font-size:20px;font-weight:600;">').text(nombre))
+            .append($('<p style="font-size:14px;color:#555;margin:16px 0 0;">')
+                .text('Revise el número con el documento en la mano. Con él quedará inscrito y presentará sus declaraciones.'));
+        return swal({
+            type: 'question',
+            title: '¿Estos datos son correctos?',
+            html: $datos.html(),
+            // Dentro de la ventana de inscripción: Bootstrap no deja el teclado
+            // fuera de ella.
+            target: document.getElementById('modal-Usuario'),
+            showCancelButton: true,
+            confirmButtonText: 'Sí, inscribirme',
+            cancelButtonText: 'Corregir'
+        });
+    }
+
+    /** Crea la cuenta: solo después de confirmar los datos. */
+    enviarUsuario(telefonoDigitos) {
+
+        if (this.enviandoUsuario) { return; }
+
          // 🔒 Activar bloqueo
         this.enviandoUsuario = true;
 
@@ -613,7 +655,8 @@ $(document).on('change', '#usu_IdTipoPersona', function () {
     }
 });
 
-$(document).on('keyup', '#usu_Documento', function () {
+// 'input' y no 'keyup': también cuando el NIT se pega con el mouse.
+$(document).on('input', '#usu_Documento', function () {
 
     if ($("#usu_IdTipoDocumento").val() == "5") {
 

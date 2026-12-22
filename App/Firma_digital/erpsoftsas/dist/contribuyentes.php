@@ -133,7 +133,9 @@
                     <div class="row">
                         <div class="form-group" style="width: 95%">
                             <label>* Numero  Identificacion</label>
-                            <input type="number" class="form-control" 
+                            <!-- Documento, DV y teléfono son texto, no cantidades: con type="number"
+                                 la rueda del mouse los cambiaba solos (core/camposNumero.js). -->
+                            <input type="text" class="form-control" inputmode="numeric" maxlength="15" data-solo-digitos="documento"
                                   id="ind_NumeroIdentificacion" name="ind_NumeroIdentificacion" 
                                   placeholder="Numero de Identificacion" 
                                   title="Ingrese Numero de Identificacion"
@@ -147,7 +149,7 @@
                     <div class="row">
                         <div class="form-group" style="width: 95%">
                             <label>* DV</label>
-                            <input type="number" class="form-control" 
+                            <input type="text" class="form-control" inputmode="numeric" maxlength="1" data-solo-digitos
                                   id="ind_DV" name="ind_DV" 
                                   placeholder="DV" 
                                   title="DV"
@@ -282,7 +284,7 @@
                     <div class="row">
                         <div class="form-group" style="width: 95%">
                             <label>Telefono</label>
-                            <input type="number" class="form-control" 
+                            <input type="text" class="form-control" inputmode="tel" maxlength="20" data-solo-digitos
                                   id="ind_Telefono" name="ind_Telefono" 
                                   placeholder="Telefono" 
                                   title="Ingrese Telefono">
@@ -322,6 +324,30 @@
 		</div>
 		
 		<!-- /.modal-dialog -->
+
+		<!-- Eliminar un contribuyente creado por error (contribuyentes.eliminar, funciones 9 y 10). -->
+		<div class="modal fade" id="modal-EliminarContribuyente" tabindex="-1" role="dialog" aria-labelledby="elcTitulo" aria-hidden="true">
+			<div class="modal-dialog" role="document">
+				<div class="modal-content">
+					<div class="modal-header">
+						<h5 class="modal-title" id="elcTitulo">Eliminar contribuyente</h5>
+						<button type="button" class="close" data-dismiss="modal" aria-label="Cerrar"><span aria-hidden="true">&times;</span></button>
+					</div>
+					<div class="modal-body">
+						<div style="font-size:26px;font-weight:700;" id="elcDocumento"></div>
+						<div style="font-size:17px;font-weight:600;" id="elcNombre"></div>
+						<div class="text-muted small mb-3" id="elcCreado"></div>
+						<div id="elcImpide" class="alert alert-warning" hidden></div>
+						<div id="elcBorra" hidden></div>
+						<div id="elcCuenta" class="mt-3" hidden></div>
+					</div>
+					<div class="modal-footer">
+						<button type="button" class="btn btn-secondary btn-pill" data-dismiss="modal" id="elcCerrar">Cancelar</button>
+						<button type="button" class="btn btn-danger btn-pill" id="elcEliminar">Eliminar</button>
+					</div>
+				</div>
+			</div>
+		</div>
 		<!-- js -->
 		<script src="../vendors/scripts/core.js"></script>
 		<script src="../vendors/scripts/script.min.js"></script>

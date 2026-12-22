@@ -5,6 +5,7 @@ include_once $_SERVER['DOCUMENT_ROOT'] . '/erpsoftsas/business/globals.php';
 include_once SERVER . '/business/DAO/DAO_Contribuyentes.php';
 include_once SERVER . '/business/class.sessions.php';
 include_once SERVER . '/business/class.permisosRol.php';
+include_once SERVER . '/business/class.eliminarContribuyente.php';
 include_once SERVER . '/business/controller/class.logs.php';
 
 class ControladorContribuyentes extends \erpsoftsas\Cabecera 
@@ -67,6 +68,8 @@ class ControladorContribuyentes extends \erpsoftsas\Cabecera
             6 => 'rit.ver',
             7 => 'rit.editar',
             8 => 'rit.editar',
+            9 => 'alcaldia.contribuyentes.eliminar',
+            10 => 'alcaldia.contribuyentes.eliminar',
         ][$funcion] ?? null;
 
         if (\erpsoftsas\PermisosRol::esAlcaldia()) {
@@ -81,7 +84,7 @@ class ControladorContribuyentes extends \erpsoftsas\Cabecera
             return null;
         }
 
-        if (in_array($funcion, [1, 2, 4, 5], true)) {
+        if (in_array($funcion, [1, 2, 4, 5, 9, 10], true)) {
             return 'No tiene permiso sobre el registro de contribuyentes.';
         }
         if ($necesita !== null && !\erpsoftsas\PermisosRol::tiene($necesita)) {
@@ -162,6 +165,12 @@ class ControladorContribuyentes extends \erpsoftsas\Cabecera
                     break;
                 case 8: // Guardar las actividades economicas del contribuyente
                     $respuesta = $_obj->_guardarActividadesRIT();
+                    break;
+                case 9: // Revisar si se puede eliminar (solo lee)
+                    $respuesta = $_obj->_revisarEliminar();
+                    break;
+                case 10: // Eliminar un contribuyente creado por error
+                    $respuesta = $_obj->_eliminarContribuyente();
                     break;
                 default:
                     throw new \erpsoftsas\ContribuyentesException("Función no válida", 0);
@@ -579,6 +588,90 @@ class ControladorContribuyentes extends \erpsoftsas\Cabecera
         }
 
         return ['ind_Id' => $idContribuyente, 'aviso' => $aviso];
+    }
+
+    /**
+     * ELIMINAR UN CONTRIBUYENTE CREADO POR ERROR (2026-12-22, funciones 9 y 10)
+     *
+     * Para que la Alcaldia resuelva sola una inscripcion con el documento mal
+     * escrito. Las reglas (que lo impide, que se borra, la copia) son las de
+     * business/class.eliminarContribuyente.php, las mismas de la herramienta de
+     * consola. Aqui solo se traduce la revision a lo que lee la persona.
+     */
+    private function _revisarEliminar()
+    {
+        $con = \ConexionMysqlUsuariosSqlServer\ConexionSQLServer::getInstance();
+        $v = (new \erpsoftsas\EliminarContribuyente($con))->revisar((int) ($_POST['ind_Id'] ?? 0));
+        if (!$v) {
+            $this->_ok = 0;
+            $this->_mensaje = 'Ese contribuyente ya no existe.';
+            return [];
+        }
+
+        $filas = [];
+        foreach ($v['pasos'] as [$tabla, , $n]) { $filas[$tabla] = $n; }
+        $borra = [];
+        foreach ($v['declaraciones'] as $d) {
+            if ($d['total'] > 0) { $borra[] = $d['total'] . ($d['total'] === 1 ? ' borrador de ' : ' borradores de ') . $d['nombre']; }
+        }
+        foreach ([['ind_establecimientos', 'establecimiento', 'establecimientos'],
+                  ['ind_actividad_contribuyente', 'actividad económica', 'actividades económicas'],
+                  ['ind_establecimiento_anexos', 'documento cargado', 'documentos cargados'],
+                  ['ind_rit_firmas', 'firma del RIT', 'firmas del RIT']] as [$tabla, $una, $varias]) {
+            $n = $filas[$tabla] ?? 0;
+            if ($n > 0) { $borra[] = $n . ' ' . ($n === 1 ? $una : $varias); }
+        }
+
+        $this->_ok = 1;
+        $this->_mensaje = '';
+        return [
+            'nombre'       => $v['contribuyente']['nombre'],
+            'documento'    => $v['contribuyente']['documento'],
+            'creado'       => $v['contribuyente']['creado'],
+            'suyas'        => $v['suyas'],
+            'impide'       => $v['impide'],
+            'borra'        => $borra,
+            'cuentas'      => array_map(function ($u) {
+                return trim($u['usu_Usuario'] . ' (' . $u['usu_Correo'] . ')');
+            }, $v['cuentas']),
+            'impideCuenta' => $v['impideCuenta'],
+        ];
+    }
+
+    private function _eliminarContribuyente()
+    {
+        $this->_ok = 0;
+        // Un formulario de otro sitio no puede poner esta cabecera; jQuery si.
+        if (strtolower((string) ($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '')) !== 'xmlhttprequest') {
+            $this->_mensaje = 'Elimine desde la pantalla Contribuyentes.';
+            return [];
+        }
+        $documento = $_POST['documento'] ?? null;
+        $suyas = $_POST['suyas'] ?? null;
+        if (!is_string($documento) || !ctype_digit($documento) || !is_string($suyas) || !ctype_digit($suyas)) {
+            $this->_mensaje = 'Falta la revisión previa. Abra de nuevo "Eliminar" en la lista.';
+            return [];
+        }
+
+        $con = \ConexionMysqlUsuariosSqlServer\ConexionSQLServer::getInstance();
+        $id = (int) ($_POST['ind_Id'] ?? 0);
+        $conCuenta = ($_POST['cuenta'] ?? '') === '1';
+        $quien = $con->obnerFila($con->consultar('SELECT usu_Id, usu_Usuario FROM conf_usuarios WHERE usu_Id = ?', [(int) $_SESSION['id_usuario']]));
+
+        try {
+            $hecho = (new \erpsoftsas\EliminarContribuyente($con))->eliminar($id, $conCuenta,
+                ['documento' => $documento, 'suyas' => $suyas],
+                ['id' => $quien['usu_Id'] ?? 0, 'usuario' => $quien['usu_Usuario'] ?? '']);
+        } catch (\erpsoftsas\EliminarContribuyenteException $e) {
+            $this->_mensaje = $e->getMessage();
+            return [];
+        }
+
+        error_log('[contribuyentes] eliminado ind_Id ' . $id . ' por la cuenta ' . (int) ($quien['usu_Id'] ?? 0) . ', lote ' . $hecho['lote']);
+        $this->_ok = 1;
+        $this->_mensaje = 'Se eliminó el contribuyente con documento ' . $documento
+                        . (in_array('conf_usuarios', array_column($hecho['pasos'], 0), true) ? ' y su cuenta de acceso.' : '.');
+        return [];
     }
 
     /**

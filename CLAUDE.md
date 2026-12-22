@@ -2715,3 +2715,31 @@ actualizaron (el autofiltro del Excel llega ahora a la columna P). Fallas que ya
   otra vez el mismo día por el mismo usuario no se repite (el visor de PDF vuelve a pedirlo). Sin la 062 no anota y
   el recibo sale igual; un fallo al anotar va al registro de PHP. Nada lo lee todavía (informes, pago manual).
   Prueba: `pruebas/probar_recibos_generados.php` (21).
+
+### 2026-12-22: documentos que cambiaban solos y botón Eliminar en Contribuyentes (migración 063)
+
+Dos personas de Paipa quedaron inscritas con su cédula menos 1. Causa: `type="number"`. Con el cursor en el campo, la
+rueda del mouse (y las flechas) suman o restan 1 sin avisar.
+
+- **`core/camposNumero.js`** (lo cargan `index.php` y `dist/menu.php`): en todo `type="number"` la rueda suelta el campo y
+  las flechas no hacen nada. `data-solo-digitos` = campo de TEXTO que solo deja números; con el valor `documento` quita
+  el DV al pegar o al escribir un NIT (`alEscribir`). **Documento, DV y teléfono no son cantidades: nunca `type="number"`**, siempre texto con
+  `inputmode` y `data-solo-digitos`.
+- **Inscripción** (`login.js`, `confirmarInscripcion`): antes de crear la cuenta muestra documento y nombre en grande.
+  "Corregir" deja el formulario lleno. La pregunta va dentro del modal (`target`), si no Bootstrap le quita el teclado.
+- **Eliminar** (`class.contribuyentes.php` funciones 9 revisar y 10 eliminar; permiso
+  `alcaldia.contribuyentes.eliminar`, que la 063 crea y no reparte a ningún rol). Las reglas viven solo en
+  `business/class.eliminarContribuyente.php`, que también usa `BD/eliminar_contribuyente.php`: no borra si hay algo
+  presentado, pagado o en trámite; la cuenta es opcional y nunca la de la Alcaldía ni una compartida con otro
+  contribuyente. Copia cada fila en `ind_eliminados_respaldo` (la tabla se crea la primera vez) con quién lo hizo.
+  Si lo revisado cambió antes de confirmar, no borra (`suyas` = filas sin contar la cuenta).
+- Sin deshacer desde la pantalla. Un repetido con algo presentado se une a mano, no se elimina.
+- Pruebas: `pruebas/probar_eliminar_contribuyente.php` (33) y `node pruebas/camposNumero.test.js` (21).
+- **Al desplegar**: Pull y después `BD/aplicar_migraciones.php --aplicar 063` en cada municipio (en Paipa la 042 está
+  pendiente a propósito). Sin la 063 el botón solo le sale al administrador.
+
+### 2026-12-22: cuentas contables de 2027
+
+La Alcaldía de Paipa confirmó que las de 2027 son las mismas de 2026. `BD/copiar_cuentas_contables.php --de=2026 --a=2027`
+muestra qué se copiaría y con `--aplicar` las agrega; no cambia las que ya estén y se puede repetir. Hay que correrlo en
+producción antes del 1 de enero: sin cuentas del año, el pago manual no pide la cuenta y queda sin ese dato.

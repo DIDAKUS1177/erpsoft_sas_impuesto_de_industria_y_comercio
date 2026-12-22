@@ -7,10 +7,10 @@
  * PARA QUE EXISTE
  *
  * Alcaldia de Paipa, 2026-11-25: un contador se inscribio con SUS datos en vez
- * de los de la empresa y pidieron quitarlo. La pantalla no borra contribuyentes
- * (y no debe: un contribuyente con declaraciones presentadas es historia
- * tributaria). Este script lo hace solo en el caso seguro: alguien que se
- * inscribio mal y no alcanzo a presentar ni a pagar nada.
+ * de los de la empresa y pidieron quitarlo. Un contribuyente con declaraciones
+ * presentadas es historia tributaria y no se borra. Este script lo hace solo en
+ * el caso seguro: alguien que se inscribio mal y no alcanzo a presentar ni a
+ * pagar nada.
  *
  * La conexion sale del config.municipio.php del dominio donde se ejecuta, como
  * BD/aplicar_migraciones.php: no hace falta saber ninguna credencial, y la base
@@ -33,7 +33,11 @@
  *   - tiene pagos en linea, pagos manuales o registros de "Ya pagada";
  *   - pago la inscripcion del RIT;
  *   - hay mas de un contribuyente con ese documento (se pide --id);
- *   - con --con-cuenta, la cuenta es de la Alcaldia.
+ *   - con --con-cuenta, la cuenta es de la Alcaldia, o la comparte otro
+ *     contribuyente con el mismo documento.
+ *
+ * Son las mismas reglas del boton "Eliminar" de la pantalla Contribuyentes
+ * (2026-12-22): viven en business/class.eliminarContribuyente.php.
  *
  * QUE SE BORRA
  *
@@ -80,7 +84,6 @@ function ec_filas($con, $sql, array $p = [])
     return $r;
 }
 function ec_hay($con, $tabla) { $f = ec_fila($con, "SELECT OBJECT_ID(?, 'U') AS o", ['dbo.' . $tabla]); return $f && $f['o'] !== null; }
-function ec_col($con, $tabla, $col) { $f = ec_fila($con, 'SELECT COL_LENGTH(?, ?) AS c', ['dbo.' . $tabla, $col]); return $f && $f['c'] !== null; }
 
 register_shutdown_function(function () {
     $e = error_get_last();
@@ -105,6 +108,7 @@ $raiz = dirname(__DIR__);
 if (empty($_SERVER['DOCUMENT_ROOT'])) { $_SERVER['DOCUMENT_ROOT'] = dirname($raiz); }
 require_once $raiz . '/business/globals.php';
 require_once $raiz . '/business/class.conexionSqlServer.php';
+require_once $raiz . '/business/class.eliminarContribuyente.php';
 ini_set('display_errors', '1');
 error_reporting(E_ALL);
 if (function_exists('sqlsrv_configure')) { sqlsrv_configure('WarningsReturnAsErrors', 0); }
@@ -156,104 +160,28 @@ if (count($lista) > 1) {
 $C = (int) $lista[0]['ind_Id'];
 echo "Contribuyente: ind_Id $C · {$lista[0]['nombre']} · documento {$lista[0]['doc']} · inscrito {$lista[0]['creado']}\n";
 
-/* ---------- la cuenta ---------- */
-$cuentas = ec_filas($con,
-    "SELECT u.usu_Id, u.usu_Usuario, u.usu_Correo, u.usu_Rol, r.rol_Nombre" . (ec_col($con, 'conf_rol', 'rol_Tipo') ? ', r.rol_Tipo' : ", CAST(NULL AS VARCHAR(20)) AS rol_Tipo") . "
-       FROM conf_usuarios u LEFT JOIN conf_rol r ON r.rol_Id = u.usu_Rol
-      WHERE u.usu_NumeroDocumento = ? ORDER BY u.usu_Id", [$documento]);
-$U = [];
-$cuentaAlcaldia = false;
-if (!$cuentas) { echo "Cuenta de usuario: ninguna con ese documento.\n"; }
-foreach ($cuentas as $u) {
-    $esAlcaldia = (int) $u['usu_Rol'] === 1 || stripos((string) $u['rol_Tipo'], 'ALCALD') !== false;
-    if ($esAlcaldia) { $cuentaAlcaldia = true; }
-    $U[] = (int) $u['usu_Id'];
+/* ---------- la revision (las reglas: business/class.eliminarContribuyente.php) ---------- */
+$herramienta = new \erpsoftsas\EliminarContribuyente($con);
+$v = $herramienta->revisar($C, $conCuenta);
+
+if (!$v['cuentas']) { echo "Cuenta de usuario: ninguna con ese documento.\n"; }
+foreach ($v['cuentas'] as $u) {
     echo "Cuenta de usuario: usu_Id {$u['usu_Id']} · {$u['usu_Usuario']} · {$u['usu_Correo']} · rol {$u['usu_Rol']} ({$u['rol_Nombre']})"
-       . ($esAlcaldia ? '  << ES DE LA ALCALDIA' : '') . ($conCuenta ? '  -> se borra' : '  -> se conserva (sin --con-cuenta)') . "\n";
+       . ($u['alcaldia'] ? '  << ES DE LA ALCALDIA' : '') . ($conCuenta ? '  -> se borra' : '  -> se conserva (sin --con-cuenta)') . "\n";
 }
-$inU = $U ? implode(',', $U) : '0';
 
-/* ---------- lo que impide eliminar ---------- */
-$modulos = [
-    ['ica',          'ICA',          'ind_declaraciones_ica', 'dec', 'dec_Id', 'ind_declaraciones_ica_actividades', 'dia_IdDeclaracion'],
-    ['reteica',      'RETEICA',      'ind_reteica',           'ret', 'ret_Id', 'ind_reteica_actividades',           'rea_IdReteica'],
-    ['autorreteica', 'AUTORRETEICA', 'ind_autorreteica',      'aut', 'aut_Id', 'ind_autorreteica_actividades',      'aua_IdAutorreteica'],
-];
-$impide = [];
 echo "\nDeclaraciones:\n";
-foreach ($modulos as [$clave, $fd, $t, $p, $pk, $tAct, $fkAct]) {
-    if (!ec_hay($con, $t)) { continue; }
-    $pagado = ec_col($con, $t, "{$p}_Pagado") ? "SUM(CASE WHEN ISNULL({$p}_Pagado, 0) = 1 THEN 1 ELSE 0 END)" : '0';
-    $r = ec_fila($con, "SELECT COUNT(*) AS n, ISNULL(SUM(CASE WHEN ISNULL({$p}_Estado, 0) = 2 THEN 1 ELSE 0 END), 0) AS pres, ISNULL($pagado, 0) AS pag
-                          FROM $t WHERE {$p}_IdContribuyente = ?", [$C]);
-    printf("  %-13s %d en total · %d presentadas · %d pagadas\n", $clave, $r['n'], $r['pres'], $r['pag']);
-    if ((int) $r['pres'] > 0) { $impide[] = "tiene {$r['pres']} declaracion(es) de $clave PRESENTADAS"; }
-    if ((int) $r['pag'] > 0)  { $impide[] = "tiene {$r['pag']} declaracion(es) de $clave PAGADAS"; }
-    foreach ([['ind_pagos_en_linea', 'pel_Modulo', 'pel_IdDeclaracion', 'pagos en linea'],
-              ['ind_pagos_manuales', 'pma_Modulo', 'pma_IdDeclaracion', 'pagos manuales'],
-              ['ind_declaraciones_historicas', 'his_Modulo', 'his_IdDeclaracion', 'registros de Ya pagada'],
-              ['ind_recaudo_aplicaciones', 'rap_Modulo', 'rap_IdDeclaracion', 'aplicaciones del recaudo bancario']] as [$tp, $cm, $ci, $que]) {
-        if (!ec_hay($con, $tp) || !ec_col($con, $tp, $cm)) { continue; }
-        $n = (int) ec_fila($con, "SELECT COUNT(*) AS n FROM $tp WHERE $cm = ? AND $ci IN (SELECT $pk FROM $t WHERE {$p}_IdContribuyente = ?)", [$clave, $C])['n'];
-        if ($n > 0) { $impide[] = "tiene $n $que en $clave"; }
-    }
+foreach ($v['declaraciones'] as $d) {
+    printf("  %-13s %d en total · %d presentadas · %d pagadas\n", $d['clave'], $d['total'], $d['presentadas'], $d['pagadas']);
 }
-if (ec_hay($con, 'ind_rit_cobros')) {
-    $n = (int) ec_fila($con, 'SELECT COUNT(*) AS n FROM ind_rit_cobros WHERE rit_IdContribuyente = ? AND ISNULL(rit_Pagado, 0) = 1', [$C])['n'];
-    if ($n > 0) { $impide[] = 'pago la inscripcion del RIT'; }
-}
-if ($conCuenta && $cuentaAlcaldia) { $impide[] = 'la cuenta con ese documento es de la Alcaldia (quite --con-cuenta o revise el documento)'; }
-
-/* ---------- lo que se borra, en orden ---------- */
-$decl = function ($t, $p, $pk) use ($C) { return "(SELECT $pk FROM $t WHERE {$p}_IdContribuyente = $C)"; };
-$est = "(SELECT est_Id FROM ind_establecimientos WHERE est_IdContribuyente = $C)";
-$pasos = [];
-foreach ($modulos as [$clave, $fd, $t, $p, $pk, $tAct, $fkAct]) {
-    if (!ec_hay($con, $t)) { continue; }
-    $pasos[] = [$tAct, "$fkAct IN " . $decl($t, $p, $pk)];
-    $pasos[] = ['firmas_declaraciones',
-                "CAST(fd_NumeroDeclaracion AS VARCHAR(30)) IN (SELECT CAST({$p}_NumeroDeclaracion AS VARCHAR(30)) FROM $t WHERE {$p}_IdContribuyente = $C)"
-                . (ec_col($con, 'firmas_declaraciones', 'fd_Modulo') ? " AND ISNULL(fd_Modulo, 'ICA') = '$fd'" : ($clave === 'ica' ? '' : ' AND 1 = 0'))];
-    $pasos[] = ['ind_declaracion_soportes', "sop_Modulo = '$clave' AND sop_IdDeclaracion IN " . $decl($t, $p, $pk)];
-    $pasos[] = [$t, "{$p}_IdContribuyente = $C"];
-}
-$pasos[] = ['ind_actividad_establecimiento', "ace_IdEstablecimiento IN $est"];
-$pasos[] = ['ind_establecimiento_anexos', ec_col($con, 'ind_establecimiento_anexos', 'anx_IdContribuyente')
-                ? "(anx_IdContribuyente = $C OR anx_IdEstablecimiento IN $est)" : "anx_IdEstablecimiento IN $est"];
-$pasos[] = ['ind_establecimiento_novedades', "nov_IdEstablecimiento IN $est"];
-$pasos[] = ['ind_establecimientos', "est_IdContribuyente = $C"];
-$pasos[] = ['ind_actividad_contribuyente', "atc_IdContribuyente = $C"];
-$pasos[] = ['ind_rit_firmas', "rif_IdContribuyente = $C"];
-$pasos[] = ['ind_rit_cobros', "rit_IdContribuyente = $C"];
-if ($conCuenta && $U) {
-    $pasos[] = ['codigos_verificacion', "codigo_IdUsuario IN ($inU)"];
-    $pasos[] = ['firmas_usuario', "fu_IdUsuario IN ($inU)"];
-    $pasos[] = ['firmas', "firma_IdUsuario IN ($inU)"];
-    $pasos[] = ['conf_usuarios', "usu_Id IN ($inU)"];
-}
-$pasos[] = ['ind_contribuyentes', "ind_Id = $C"];
-$pasos = array_values(array_filter($pasos, function ($p) use ($con) { return ec_hay($con, $p[0]); }));
 
 echo "\nFilas que se borrarian:\n";
-$total = 0;
-foreach ($pasos as $i => [$t, $w]) {
-    $n = (int) ec_fila($con, "SELECT COUNT(*) AS n FROM $t WHERE $w")['n'];
-    $pasos[$i][2] = $n;
-    $total += $n;
+foreach ($v['pasos'] as [$t, , $n]) {
     if ($n > 0) { printf("  %-36s %d\n", $t, $n); }
 }
-echo "  TOTAL: $total filas\n";
+echo "  TOTAL: {$v['total']} filas\n";
 
-/* La cuenta, si se conserva o se borra, no debe quedar referida en registros de otros. */
-if ($conCuenta && $U) {
-    foreach ([['ind_pagos_manuales', 'pma_IdUsuario'], ['ind_declaraciones_historicas', 'his_IdUsuario'], ['ind_recaudo_aplicaciones', 'rap_IdUsuario'],
-              ['ind_archivos_asobancaria', 'arc_IdUsuario'], ['ind_registros_manuales_anulados', 'anu_IdUsuario']] as [$t, $c]) {
-        if (!ec_hay($con, $t) || !ec_col($con, $t, $c)) { continue; }
-        $n = (int) ec_fila($con, "SELECT COUNT(*) AS n FROM $t WHERE $c IN ($inU)")['n'];
-        if ($n > 0) { $impide[] = "la cuenta registro $n fila(s) en $t (actuo como funcionario)"; }
-    }
-}
-
+$impide = array_merge($v['impide'], $conCuenta ? $v['impideCuenta'] : []);
 if ($impide) {
     echo "\nNO SE PUEDE ELIMINAR:\n  - " . implode("\n  - ", $impide) . "\n";
     ec_salir('No se hizo nada.', $eliminar ? 1 : 0);
@@ -264,43 +192,12 @@ if (!$eliminar) {
 
 /* ---------- eliminar ---------- */
 try {
-    $con->consultar('SET QUOTED_IDENTIFIER ON');
-    $con->consultar('SET ANSI_NULLS ON');
-    $con->consultar('SET XACT_ABORT ON');
-    if (!ec_hay($con, 'ind_eliminados_respaldo')) {
-        $con->consultar("CREATE TABLE dbo.ind_eliminados_respaldo (
-            elr_Id        INT IDENTITY(1,1) NOT NULL CONSTRAINT PK_ind_eliminados_respaldo PRIMARY KEY,
-            elr_Lote      VARCHAR(40)   NOT NULL,
-            elr_Fecha     DATETIME2(0)  NOT NULL CONSTRAINT DF_elr_Fecha DEFAULT (GETDATE()),
-            elr_Documento VARCHAR(20)   NOT NULL,
-            elr_Tabla     VARCHAR(80)   NOT NULL,
-            elr_Filas     INT           NOT NULL,
-            elr_Datos     NVARCHAR(MAX) NULL)");
-    }
-    $lote = 'contribuyente-' . $documento . '-' . date('Ymd-His');
-
-    $con->begin();
-    $borradas = 0;
-    foreach ($pasos as [$t, $w, $n]) {
-        if ($n === 0) { continue; }
-        $con->consultar(
-            "INSERT INTO dbo.ind_eliminados_respaldo (elr_Lote, elr_Documento, elr_Tabla, elr_Filas, elr_Datos)
-             SELECT ?, ?, ?, ?, (SELECT * FROM $t WHERE $w FOR JSON PATH, INCLUDE_NULL_VALUES)",
-            [$lote, $documento, $t, $n]);
-        $r = ec_fila($con, "SET NOCOUNT ON; DELETE FROM $t WHERE $w; SELECT @@ROWCOUNT AS n;");
-        if ((int) $r['n'] !== $n) { throw new \RuntimeException("$t: se esperaban $n filas y se borraron {$r['n']} (alguien la modifico mientras tanto)"); }
-        $borradas += $n;
-        printf("  borrado %-36s %d\n", $t, $n);
-    }
-    $queda = (int) ec_fila($con, 'SELECT COUNT(*) AS n FROM ind_contribuyentes WHERE ind_Id = ?', [$C])['n'];
-    $resp = (int) ec_fila($con, 'SELECT ISNULL(SUM(elr_Filas), 0) AS n FROM dbo.ind_eliminados_respaldo WHERE elr_Lote = ?', [$lote])['n'];
-    if ($queda !== 0 || $resp !== $borradas) { throw new \RuntimeException("la comprobacion final no cuadra (queda $queda, respaldo $resp de $borradas)"); }
-    $con->commit();
+    $hecho = $herramienta->eliminar($C, $conCuenta, ['documento' => $documento, 'suyas' => $v['suyas']], ['usuario' => 'consola']);
 } catch (\Throwable $e) {
-    try { $con->rollback(); } catch (\Throwable $e2) { /* ya no habia transaccion */ }
     ec_salir("\nERROR: " . $e->getMessage() . "\nNo se elimino nada (la transaccion se deshizo).");
 }
+foreach ($hecho['pasos'] as [$t, $n]) { printf("  borrado %-36s %d\n", $t, $n); }
 
-echo "\nELIMINADO: $borradas filas. Respaldo en ind_eliminados_respaldo, lote $lote.\n";
+echo "\nELIMINADO: {$hecho['total']} filas. Respaldo en ind_eliminados_respaldo, lote {$hecho['lote']}.\n";
 echo "Los PDF de los anexos, si habia, siguen en el disco del servidor.\n";
 exit(0);

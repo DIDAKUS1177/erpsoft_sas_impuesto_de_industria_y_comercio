@@ -354,6 +354,8 @@ class PermisosRol
         $fijos = [
             'alcaldia.contribuyentes.editar'    => ['alcaldia.contribuyentes.ver'],
             'alcaldia.contribuyentes.gestionar' => ['alcaldia.contribuyentes.ver'],
+            // Borrar a quien se inscribio por error (migración 063).
+            'alcaldia.contribuyentes.eliminar'  => ['alcaldia.contribuyentes.ver'],
             // Se cierra desde el formulario del establecimiento (opcion
             // "Cierre", soporte y fecha): hace falta poder abrirlo para editar.
             'alcaldia.establecimientos.cerrar'  => ['alcaldia.contribuyentes.gestionar', 'establecimientos.editar'],
@@ -448,7 +450,7 @@ class PermisosRol
         }
         if (!self::$conFilas[$rol]) { return false; }
 
-        $soloAdmin = ['alcaldia.establecimientos.reabrir', 'alcaldia.cese', 'parametros.municipio'];
+        $soloAdmin = ['alcaldia.establecimientos.reabrir', 'alcaldia.cese', 'alcaldia.contribuyentes.eliminar', 'parametros.municipio'];
         if (strpos($clave, 'usuarios.') === 0 || strpos($clave, 'roles.') === 0) { return false; }
         if (in_array($clave, $soloAdmin, true)) { return false; }
         $tipo = self::tipo($rol);
@@ -548,6 +550,7 @@ class PermisosRol
             return $lista;
         }
         $lista = ['alcaldia.contribuyentes.ver', 'alcaldia.contribuyentes.editar', 'alcaldia.contribuyentes.gestionar',
+                  'alcaldia.contribuyentes.eliminar',
                   'alcaldia.establecimientos.ver', 'alcaldia.establecimientos.cerrar', 'alcaldia.establecimientos.reabrir',
                   'alcaldia.cese', 'alcaldia.recaudo.cargar', 'alcaldia.recaudo.asignar', 'alcaldia.recibo.intereses',
                   'alcaldia.declaraciones.historicas', 'alcaldia.pagos.manual', 'alcaldia.registro.anular', 'alcaldia.informes.pagos',
