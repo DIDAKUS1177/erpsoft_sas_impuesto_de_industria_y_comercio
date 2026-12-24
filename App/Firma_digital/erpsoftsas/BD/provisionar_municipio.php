@@ -56,12 +56,15 @@
  * COMO SE USA
  *
  *     php BD/provisionar_municipio.php               revisa y muestra el plan, NO escribe
+ *     php BD/provisionar_municipio.php --preparar    solo en una base recien creada y vacia: deja dbo
+ *                                                    como esquema por defecto del usuario y la
+ *                                                    colacion de Paipa (Plesk no permite elegirlos)
  *     php BD/provisionar_municipio.php --aplicar     carga el esquema y los catalogos
  *     php BD/provisionar_municipio.php --reporte=x.txt   ademas deja la salida en un archivo
  *
  * En Plesk: Herramientas de desarrollo > Tareas programadas > Ejecutar un
  * script PHP, PHP 8.3, boton "Ejecutar ahora" (NUNCA "Aceptar": guarda la
- * tarea). Primero sin argumentos; despues con --aplicar.
+ * tarea). Primero --preparar, luego sin argumentos y al final --aplicar.
  * ============================================================================
  */
 
@@ -122,6 +125,7 @@ if ($reporte) {
 }
 
 $aplicar = in_array('--aplicar', $argv, true);
+$preparar = in_array('--preparar', $argv, true);
 
 function salir($mensaje, $codigo = 1)
 {
@@ -201,10 +205,36 @@ echo "Esquema por defecto del usuario: " . $d['esquema'] . "\n";
 echo "Colacion de la base: " . $d['colacion'] . "\n";
 echo "Tablas que ya tiene: " . $d['tablas'] . "\n\n";
 
+/* --preparar: Plesk crea el usuario con un esquema propio (el de su nombre) y la
+   base con la colacion del servidor, y no deja escoger ninguno de los dos. Se
+   corrigen aqui, y solo mientras la base este vacia: con objetos ya creados el
+   cambio de esquema los dejaria repartidos y el de colacion no alcanzaria a las
+   columnas existentes. */
+if ($preparar) {
+    $o = una_fila($link, "SELECT COUNT(*) AS n FROM sys.objects WHERE is_ms_shipped = 0");
+    if ((int) $o['n'] > 0) {
+        salir("DETENIDO: --preparar es solo para una base recien creada y vacia, y esta ya tiene " . $o['n'] . " objetos.\n"
+            . "No se toco nada.");
+    }
+    try {
+        if (strcasecmp($d['esquema'], 'dbo') !== 0) {
+            ejecutar($link, "DECLARE @s nvarchar(400) = N'ALTER USER ' + QUOTENAME(USER_NAME()) + N' WITH DEFAULT_SCHEMA = dbo'; EXEC (@s);");
+            echo "Esquema por defecto del usuario: cambiado a dbo.\n";
+        }
+        if (strcasecmp($d['colacion'], 'Modern_Spanish_CI_AS') !== 0) {
+            ejecutar($link, "DECLARE @s nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(DB_NAME()) + N' COLLATE Modern_Spanish_CI_AS'; EXEC (@s);");
+            echo "Colacion de la base: cambiada a Modern_Spanish_CI_AS.\n";
+        }
+    } catch (Throwable $e) {
+        salir('ERROR preparando la base: ' . $e->getMessage());
+    }
+    salir("Base preparada. Repita sin argumentos para comprobar y ver el plan.", 0);
+}
+
 if (strcasecmp($d['esquema'], 'dbo') !== 0) {
     salir("DETENIDO: el esquema por defecto del usuario es '" . $d['esquema'] . "', no dbo.\n"
         . "Con otro esquema por defecto las migraciones de las tablas de firma fallan (paso en Macanal).\n"
-        . "En Plesk el usuario de la base debe tener dbo como esquema por defecto; corrijalo y vuelva a ejecutar.");
+        . "Si la base esta recien creada, ejecute este script con --preparar y vuelva a intentarlo.");
 }
 if (strcasecmp($d['colacion'], 'Modern_Spanish_CI_AS') !== 0) {
     echo "AVISO: Paipa usa la colacion Modern_Spanish_CI_AS y esta base usa " . $d['colacion'] . ".\n"
