@@ -199,10 +199,15 @@ function una_fila($link, $sql, $params = [])
 
 $d = una_fila($link, "SELECT DB_NAME() AS base, @@SERVERNAME AS servidor, SCHEMA_NAME() AS esquema,
                              CONVERT(sysname, DATABASEPROPERTYEX(DB_NAME(), 'Collation')) AS colacion,
-                             (SELECT COUNT(*) FROM sys.tables) AS tablas");
+                             (SELECT COUNT(*) FROM sys.tables) AS tablas,
+                             HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE') AS puede_crear,
+                             HAS_PERMS_BY_NAME('dbo', 'SCHEMA', 'EXECUTE') AS puede_ejecutar");
 echo "Base de datos: " . $d['base'] . "   (servidor " . $d['servidor'] . ")\n";
 echo "Esquema por defecto del usuario: " . $d['esquema'] . "\n";
 echo "Colacion de la base: " . $d['colacion'] . "\n";
+echo "Permiso para crear tablas: " . ($d['puede_crear'] ? 'si' : 'NO') . "\n";
+/* Sin EXECUTE la carga termina bien, pero la aplicacion falla al pedir el numero de una declaracion. */
+echo "Permiso para ejecutar procedimientos: " . ($d['puede_ejecutar'] ? 'si' : 'NO') . "\n";
 echo "Tablas que ya tiene: " . $d['tablas'] . "\n\n";
 
 /* --preparar: Plesk crea el usuario con un esquema propio (el de su nombre) y la
@@ -222,8 +227,14 @@ if ($preparar) {
             echo "Esquema por defecto del usuario: cambiado a dbo.\n";
         }
         if (strcasecmp($d['colacion'], 'Modern_Spanish_CI_AS') !== 0) {
-            ejecutar($link, "DECLARE @s nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(DB_NAME()) + N' COLLATE Modern_Spanish_CI_AS'; EXEC (@s);");
-            echo "Colacion de la base: cambiada a Modern_Spanish_CI_AS.\n";
+            /* El rol normal de Plesk ("Lectura y escritura") no deja cambiarla. No es
+               motivo para detenerse: se avisa y la base se queda con la suya. */
+            try {
+                ejecutar($link, "DECLARE @s nvarchar(400) = N'ALTER DATABASE ' + QUOTENAME(DB_NAME()) + N' COLLATE Modern_Spanish_CI_AS'; EXEC (@s);");
+                echo "Colacion de la base: cambiada a Modern_Spanish_CI_AS.\n";
+            } catch (Throwable $e) {
+                echo "Colacion de la base: sigue en " . $d['colacion'] . " (el usuario no tiene permiso para cambiarla). Se puede continuar.\n";
+            }
         }
     } catch (Throwable $e) {
         salir('ERROR preparando la base: ' . $e->getMessage());

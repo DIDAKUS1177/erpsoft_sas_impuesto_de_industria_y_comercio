@@ -13,8 +13,9 @@ de `BD/migraciones/` NO sirven para crear una base desde cero (la 001 ya supone 
 3. **Base de datos.** Bases de datos > Agregar base de datos (MSSQL). Nombre `erpsofts_ind_comercio_<4 letras>`,
    en el servidor `.\MSSQLSERVER2022` (ese mismo nombre va en `DB_PROD_SERVER`), y un usuario propio. La base necesita la
    **intercalacion `Modern_Spanish_CI_AS`** (la de Paipa) y que el **esquema por defecto del usuario sea `dbo`** (si no,
-   las tablas de firma y las migraciones 001/008/030 fallan). Plesk no deja escoger ninguno de los dos: los corrige el
-   argumento `--preparar` del paso 5.
+   las tablas de firma y las migraciones 001/008/030 fallan). Plesk no deja escoger ninguno de los dos: `--preparar`
+   (paso 5) corrige el esquema, y la intercalacion solo si el usuario tiene permiso (con el rol normal "Lectura y
+   escritura" no lo tiene; la app funciona igual, cambia el orden alfabetico de algun listado).
    La clave la define quien instala; no pasa por el chat ni por el repositorio.
 4. **Config.** Crear `config.municipio.php` una carpeta ARRIBA de `erpsoftsas/` (`App/Firma_digital/`), a partir
    de `config.municipio.example.php`: identidad del municipio y las cuatro constantes
@@ -23,7 +24,7 @@ de `BD/migraciones/` NO sirven para crear una base desde cero (la 001 ya supone 
    script de aprovisionamiento se niega a correr.
 5. **Cargar el esquema.** Herramientas de desarrollo > Tareas programadas > Agregar tarea > "Ejecutar un script PHP":
    ruta `.../App/Firma_digital/erpsoftsas/BD/provisionar_municipio.php`, PHP 8.3.
-   - En una base recien creada, primero con el argumento `--preparar`: deja `dbo` y la intercalacion correctos. Si la
+   - En una base recien creada, primero con el argumento `--preparar`: deja `dbo` como esquema (y la intercalacion, si puede). Si la
      base ya tiene algun objeto se niega a hacer nada.
    - Luego SIN argumentos y **"Ejecutar ahora"** (nunca "Aceptar": guarda la tarea). Confirmar que
      "Base de datos" es la del municipio. No escribe nada.
