@@ -22,6 +22,8 @@ de `BD/migraciones/` NO sirven para crear una base desde cero (la 001 ya supone 
    `DB_PROD_SERVER`, `DB_PROD_USER`, `DB_PROD_PASS`, `DB_PROD_NAME`. No copiar el bloque `PLACETOPAY_*` del ejemplo.
    Sin las cuatro constantes la aplicacion usa unas credenciales de produccion escritas en el codigo, y el
    script de aprovisionamiento se niega a correr.
+   Para cambiar despues solo las imagenes, sin abrir ese archivo: `BD/cambiar_imagenes_municipio.php <nombre>` como
+   tarea de Plesk (sin mas argumentos revisa; con `--aplicar` escribe).
 5. **Cargar el esquema.** Herramientas de desarrollo > Tareas programadas > Agregar tarea > "Ejecutar un script PHP":
    ruta `.../App/Firma_digital/erpsoftsas/BD/provisionar_municipio.php`, PHP 8.3.
    - En una base recien creada, primero con el argumento `--preparar`: deja `dbo` como esquema (y la intercalacion, si puede). Si la
